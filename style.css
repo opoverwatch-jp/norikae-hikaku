@@ -120,6 +120,24 @@ main { max-width: 560px; margin: 0 auto; padding: 0 16px 32px; }
 .hero-empty { font-size: 16px; padding: 10px 0 6px; }
 .hero-empty .sub { color: var(--muted); font-size: 13px; margin-top: 4px; }
 
+/* ---------- hero leg breakdown ---------- */
+.hero-legs {
+  margin-top: 14px; padding-top: 8px; border-top: 1px solid var(--line);
+}
+.leg-row { display: flex; align-items: flex-start; padding: 7px 0 5px; }
+.leg-row .line-dot { margin-top: 8px; flex: 0 0 auto; }
+.leg-main { font-size: 15.5px; line-height: 1.45; }
+.leg-main b { font-weight: 800; }
+.leg-arrow { color: var(--muted); margin: 0 7px; }
+.leg-sub { font-size: 12.5px; color: var(--muted); margin-top: 1px; }
+.leg-xfer {
+  display: flex; align-items: baseline; gap: 8px;
+  margin-left: 15px; padding: 3px 0 3px 10px;
+  border-left: 2px solid var(--line);
+  font-size: 12px; color: var(--muted);
+}
+.leg-xfer .xfer-label { font-weight: 700; color: var(--ink); }
+
 /* ---------- line color dot ---------- */
 .line-dot {
   display: inline-block; width: 9px; height: 9px; border-radius: 50%;
@@ -188,6 +206,7 @@ main { max-width: 560px; margin: 0 auto; padding: 0 16px 32px; }
 .mcell .arr-time { font-size: 26px; font-weight: 800; line-height: 1.2; }
 .mcell .arr-time .arr-label { font-size: 12px; color: var(--muted); font-weight: 400; margin-left: 4px; }
 .mcell .cell-sub { font-size: 12.5px; color: var(--muted); margin-top: 5px; line-height: 1.5; }
+.mcell .cell-sub.leg1 { color: var(--ink); font-weight: 600; font-size: 12px; }
 .mcell .cell-sub .diff { color: var(--ink); font-weight: 700; }
 .mcell .cell-sub .diff.zero {
   display: inline-block; background: var(--c-fast); color: #ffffff;

@@ -159,10 +159,14 @@ function simulate(legs, points, kind, firstRun) {
   let curCand = legs[0]; // leg0 は行生成と一致する主サービス固定。到着時刻の駅indexは実際に乗った候補のものを使う
   const waits = []; const used = [legs[0].svc.id];
   const hops = [{ st: points[0], dep: firstRun.times.get(legs[0].ia), type: firstRun.type, dest: firstRun.dest }];
+  // 表示専用の記録：実際に乗った列車ごとの内訳（乗車駅・発時刻・種別・行き先・降車駅・着時刻）。
+  // 計算の判定には使わない。ヒーローのレグ内訳とマトリクスの「下車」表示に使う。
+  const legInfo = [{ board: points[0], dep: firstRun.times.get(legs[0].ia), type: firstRun.type, dest: firstRun.dest, svcId: legs[0].svc.id, alight: points[1], arr: null }];
   for (let li = 1; li < legs.length; li++) {
     const leg = legs[li];
     const arr = cur.times.get(curCand.ib);
     if (arr == null) return null;
+    legInfo[li - 1].arr = arr;
     const ready = arr + minTransfer(points[li]);
     let nxt = null, nxtCand = null;
     for (const cand of leg.cands) {
@@ -175,11 +179,13 @@ function simulate(legs, points, kind, firstRun) {
     waits.push(nxt.times.get(nxtCand.ia) - arr);
     used.push(nxtCand.svc.id);
     hops.push({ st: points[li], dep: nxt.times.get(nxtCand.ia), type: nxt.type, dest: nxt.dest });
+    legInfo.push({ board: points[li], dep: nxt.times.get(nxtCand.ia), type: nxt.type, dest: nxt.dest, svcId: nxtCand.svc.id, alight: points[li + 1], arr: null });
     cur = nxt; curCand = nxtCand;
   }
   const arrDest = cur.times.get(curCand.ib);
   if (arrDest == null) return null;
-  return { arr: arrDest, waits, used, hops };
+  legInfo[legInfo.length - 1].arr = arrDest;
+  return { arr: arrDest, waits, used, hops, legInfo };
 }
 function patternEase(transfers) {
   if (!transfers.length) return { score: 100, label: '乗り換えなし' };
@@ -353,6 +359,21 @@ function renderHero(route, data, kind, nowMin) {
       ' ・ 所要' + cell.dur + '分 ・ 乗換待ち' + cell.pinWait + '分' +
       (cell.delayAdd ? ' ・ 遅延約' + cell.delayAdd + '分を含む概算' : '') + '</span></span></div>';
   }
+  if (cell && cell.res.legInfo && cell.res.legInfo.length) {
+    html += '<div class="hero-legs">';
+    cell.res.legInfo.forEach((lg, i) => {
+      if (i > 0) {
+        html += '<div class="leg-xfer"><span class="xfer-label">乗り換え</span>' +
+          '<span class="xfer-wait">待ち ' + cell.res.waits[i - 1] + '分</span></div>';
+      }
+      html += '<div class="leg-row">' + lineDot(lg.svcId) + '<div class="leg-body">' +
+        '<div class="leg-main"><b>' + escapeHtml(lg.board) + '</b> ' + fmt(lg.dep) + '発' +
+        '<span class="leg-arrow">→</span><b>' + escapeHtml(lg.alight) + '</b> ' + fmt(lg.arr) + '着</div>' +
+        '<div class="leg-sub">' + escapeHtml(lg.type) + ' ' + escapeHtml(lg.dest) + '行き</div>' +
+        '</div></div>';
+    });
+    html += '</div>';
+  }
   if (nowMin >= 22 * 60 && ri >= 0 && data.lasts[ri] != null) {
     const lastRemain = data.lasts[ri] - nowMin;
     html += '<div class="hero-last"><span>このパターンの最終便 <b>' + fmt(data.lasts[ri]) + ' 発</b></span>' +
@@ -446,7 +467,12 @@ function renderMatrix(route, data, kind) {
       const lastBadge = data.lasts[i] != null && data.lasts[i] === row.dep ? '<span class="badge-last">最終</span>' : '';
       const suspBadge = c.suspended ? '<span class="badge-susp">運休情報</span>' : '';
       const easyBadge = (mode === 'easy' && i === rec) ? '<span class="badge-easy">楽</span>' : '';
+      // 第1レグの降車駅（このパターンで最初に降りる駅と時刻）。直通パターンは目的地そのものなので出さない。
+      // 第1レグの列車の行き先は左端の発車列に表示済みのため、セル側は降車駅に絞る。
+      const leg1 = (c.res.legInfo && c.res.legInfo.length > 1) ? c.res.legInfo[0] : null;
+      const leg1Html = leg1 ? '<div class="cell-sub leg1">' + escapeHtml(leg1.alight) + ' ' + fmt(leg1.arr) + ' 下車</div>' : '';
       const html = '<div class="arr-time">' + fmt(c.arrAdj) + '<span class="arr-label">着</span>' + lastBadge + suspBadge + easyBadge + '</div>' +
+        leg1Html +
         '<div class="cell-sub">待ち ' + waitTxt(c.pinWait) + '</div>' +
         '<div class="cell-sub"><span class="diff' + (diff === 0 ? ' zero' : '') + '">' + (diff === 0 ? '最速' : '+' + diff + '分') + '</span></div>';
       mx.appendChild(cellEl(i === rec ? 'win' : '', html, pc));
