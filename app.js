@@ -25,6 +25,9 @@ let activeRoute = Math.min(parseInt(localStorage.getItem(LS.active) || '0', 10) 
 let mode = localStorage.getItem(LS.mode) || 'fast';           // 'fast' | 'easy'
 let daySetting = localStorage.getItem(LS.day) || 'auto';      // 'auto' | 'wd' | 'hol'
 let delayState = { ok: false, reason: 'no-token', per: {} };
+// ヒーローのカウントダウン対象（分）。null のとき秒ティッカーは動かない。
+let heroDepMin = null;
+
 // 時刻指定モード: null = 現在時刻。指定時は { dateStr, timeStr, minutes, autoKind, display }。
 // 端末には保存しない（リロードで現在時刻モードに戻る）。
 let timeSpec = null;
@@ -107,6 +110,35 @@ function activeMoment() {
   return serviceNow();
 }
 function currentKind() { return daySetting === 'auto' ? activeMoment().autoKind : daySetting; }
+
+// serviceNow の秒版。3時前は前日ダイヤ扱いで +86400 秒。
+function serviceNowSec() {
+  const now = new Date();
+  let s = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+  if (now.getHours() < 3) s += 86400;
+  return s;
+}
+
+function fmtRemainSec(s) {
+  if (s < 0) s = 0;
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
+  if (h > 0) return 'あと ' + h + '時間' + m + '分' + ss + '秒';
+  return 'あと ' + m + '分' + ss + '秒';
+}
+
+// 1秒ごとにヒーローのカウントダウンだけを更新する（全体再描画はしない）。
+function tickCount() {
+  if (heroDepMin == null || timeSpec) return;
+  const numEl = document.querySelector('.cd-num');
+  if (!numEl) return;
+  const remSec = heroDepMin * 60 - serviceNowSec();
+  if (remSec < 0) { render(); return; }
+  numEl.textContent = Math.floor(remSec / 60);
+  const unitEl = document.querySelector('.cd-unit');
+  if (unitEl) unitEl.textContent = '分' + String(remSec % 60).padStart(2, '0') + '秒後 発車';
+  const destEl = document.querySelector('.cd-dest');
+  if (destEl) destEl.textContent = ' — ' + fmtRemainSec(remSec);
+}
 function dateStrOf(d) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
@@ -366,7 +398,9 @@ function renderHero(route, data, kind, nowMin) {
   const cell = row.cells[ri];
   const pat = data.patterns[ri];
   const remain = row.dep - nowMin;
-  const remainTxt = remain >= 60 ? 'あと ' + Math.floor(remain / 60) + '時間' + (remain % 60) + '分' : 'あと ' + remain + '分';
+  const remainSec = timeSpec ? 0 : row.dep * 60 - serviceNowSec();
+  const remainTxt = fmtRemainSec(remainSec);
+  heroDepMin = timeSpec ? null : row.dep;
   const fastest = winnerIndex(row, data.patterns, true);
   const diff = cell && fastest >= 0 && row.cells[fastest] ? cell.arrAdj - row.cells[fastest].arrAdj : 0;
   let html = '<div class="hero-label"><span>NEXT TRAIN — ' + escapeHtml(route.origin) + ' 発</span>' +
@@ -378,11 +412,11 @@ function renderHero(route, data, kind, nowMin) {
     countHtml = '<div class="hero-count"><div class="num spec-num">' + (dd.getMonth() + 1) + '/' + dd.getDate() + '</div>' +
       '<div class="unit">（' + wdays[dd.getDay()] + '）' + escapeHtml(timeSpec.timeStr) + ' 指定</div></div>';
   } else {
-    countHtml = '<div class="hero-count"><div class="num">' + remain + '</div><div class="unit">分後 発車</div></div>';
+    countHtml = '<div class="hero-count"><div class="num cd-num">' + Math.max(Math.floor(remainSec / 60), 0) + '</div><div class="unit cd-unit">分' + String(Math.max(remainSec, 0) % 60).padStart(2, '0') + '秒後 発車</div></div>';
   }
   html += '<div class="hero-main"><div class="hero-time">' + fmt(row.dep) + '</div>' + countHtml + '</div>';
   html += '<div class="hero-train">' + lineDot(row.svcId) + escapeHtml(row.run.type) + ' ' + escapeHtml(row.run.dest) + '行き' +
-    (timeSpec ? '' : '<span class="dest"> — ' + remainTxt + '</span>') + '</div>';
+    (timeSpec ? '' : '<span class="dest cd-dest"> — ' + remainTxt + '</span>') + '</div>';
   if (cell) {
     html += '<div class="hero-result"><span class="pat">' + escapeHtml(patternLabel(pat.transfers)) + '</span>' +
       '<span class="arr"><b>' + fmt(cell.arrAdj) + '</b> ' + escapeHtml(route.dest) + '着' +
@@ -779,5 +813,6 @@ async function fetchDelays() {
 render();
 fetchDelays();
 setInterval(render, 20000);
+setInterval(tickCount, 1000);
 setInterval(fetchDelays, 300000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) render(); });
