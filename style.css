@@ -249,6 +249,9 @@ input[type="text"], select {
 .pattern-editor .p-head { display: flex; justify-content: space-between; align-items: center; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
 .transfer-row { display: flex; gap: 6px; align-items: center; margin-top: 6px; }
 .transfer-row select { flex: 1; }
+.station-field { display: flex; gap: 6px; }
+.station-field select { flex: 1; min-width: 0; }
+.transfer-row .station-field { flex: 1; }
 .btn {
   appearance: none; border: 1px solid var(--accent); background: var(--accent); color: #ffffff;
   border-radius: 14px; padding: 11px 16px; font-size: 14.5px; font-weight: 700; cursor: pointer; margin-top: 14px; width: 100%;

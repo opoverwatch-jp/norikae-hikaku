@@ -33,7 +33,21 @@ const PATTERN_COLORS = ['#ff6a1a', '#ff6a1a', '#ff6a1a'];
 const LINE_COLORS = {
   dento: '#2dd4bf',   // 東急田園都市線 ティール系
   chiyoda: '#00c389', // 東京メトロ千代田線 グリーン
-  joban: '#4cc38a'    // JR常磐線 エメラルドグリーン
+  joban: '#4cc38a',   // JR常磐線 エメラルドグリーン
+  ginza: '#ff9500', marunouchi: '#e60012', 'marunouchi-honancho': '#e60012',
+  hibiya: '#9ca3af', 'tobu-is': '#e60012', tozai: '#009ad6',
+  yurakucho: '#c1a470', fukutoshin: '#9c5e31', namboku: '#00ac9b',
+  mita: '#00418e', asakusa: '#ec6e65', shinjuku: '#6dbc35',
+  'keio-sagami': '#dd0077', 'keio-takao': '#dd0077', 'keio-inokashira': '#00418e',
+  'oedo-a': '#b6007a', 'oedo-b': '#b6007a', 'oedo-c': '#b6007a',
+  'yamanote-a': '#80c241', 'yamanote-b': '#80c241', keihintohoku: '#00b2e5',
+  chuo: '#f15a22', 'sobu-local': '#ffd400', saikyo: '#00ac84', keiyo: '#c9252f',
+  yokosuka: '#0078c8', tokaido: '#f68b1e', utsunomiya: '#f68b1e', takasaki: '#ff9e2c',
+  toyoko: '#da0442', ikegami: '#f08300', tamagawa: '#009944', setagaya: '#33a02c',
+  odakyu: '#2288cc', 'odakyu-enoshima': '#2288cc', 'odakyu-tama': '#2288cc',
+  'seibu-ikebukuro': '#ee7a00', 'seibu-shinjuku': '#009ad6', 'tobu-tojo': '#00418e',
+  keisei: '#005bac', 'keisei-oshiage': '#005bac', keikyu: '#e60012',
+  'keikyu-kurihama': '#e60012', sotetsu: '#00418e', 'sotetsu-izumino': '#00418e'
 };
 function lineDot(svcId) {
   return '<span class="line-dot" style="--lc:' + (LINE_COLORS[svcId] || '#8fa1b5') + '"></span>';
@@ -269,7 +283,7 @@ function renderRouteBar() {
     const b = document.createElement('button');
     b.type = 'button'; b.className = 'route-tab' + (i === activeRoute ? ' active' : '');
     const er = effectiveRoute(r);
-    b.textContent = er.origin + ' → ' + er.dest;
+    b.textContent = (er.origin && er.dest) ? er.origin + ' → ' + er.dest : '未設定のルート';
     b.addEventListener('click', () => { activeRoute = i; saveRoutes(); render(); });
     bar.appendChild(b);
   });
@@ -286,6 +300,12 @@ function renderHero(route, data, kind, nowMin) {
     hero.style.removeProperty('--pc');
     hero.innerHTML = '<div class="hero-label"><span>NEXT TRAIN</span></div>' +
       '<div class="hero-empty">ルートが未登録です<div class="sub">「設定」から出発駅・目的地・乗り換えパターンを登録してください。</div></div>';
+    return;
+  }
+  if (!data) {
+    hero.style.removeProperty('--pc');
+    hero.innerHTML = '<div class="hero-label"><span>NEXT TRAIN</span></div>' +
+      '<div class="hero-empty">駅が未選択です<div class="sub">「設定」から路線を選んで、出発駅・目的地・乗り換え駅を設定してください。</div></div>';
     return;
   }
   if (!data.rows.length) {
@@ -367,7 +387,9 @@ function renderMatrix(route, data, kind) {
   const mx = $('#matrix');
   const empty = $('#matrix-empty');
   mx.innerHTML = '';
-  if (!route || !data.rows.length) { empty.hidden = !!route && false; empty.hidden = false; if (!route) empty.textContent = 'ルートが未登録です。設定から登録してください。'; return; }
+  if (!route) { empty.hidden = false; empty.textContent = 'ルートが未登録です。設定から登録してください。'; return; }
+  if (!data) { empty.hidden = false; empty.textContent = '駅が未選択です。設定から路線と駅を選んでください。'; return; }
+  if (!data.rows.length) { empty.hidden = false; empty.textContent = '表示できる電車がありません。ルート設定と時刻を確認してください。'; return; }
   empty.hidden = true;
   const np = data.patterns.length;
   mx.style.gridTemplateColumns = '92px ' + Array(np).fill('1fr').join(' ');
@@ -431,7 +453,7 @@ function renderNotes(route) {
   if (!route) return;
   const seen = new Set();
   for (const trs of route.patterns) for (const st of trs) {
-    if (seen.has(st)) continue; seen.add(st);
+    if (!st || seen.has(st)) continue; seen.add(st);
     const info = TRANSFER_INFO[st];
     const card = document.createElement('div');
     card.className = 'note-card';
@@ -466,16 +488,45 @@ function render() {
   $('#dir-iki').classList.toggle('active', dir === 'iki');
   $('#dir-kaeri').classList.toggle('active', dir === 'kaeri');
   $('#dir-bar').style.display = route ? '' : 'none';
-  const data = eroute ? computeRoute(eroute, kind, now.minutes) : null;
+  const ready = !!eroute && routeReady(eroute);
+  const compRoute = ready ? Object.assign({}, eroute, { patterns: eroute.patterns.filter(p => p.every(t => t)) }) : null;
+  const data = compRoute ? computeRoute(compRoute, kind, now.minutes) : null;
   renderHero(eroute, data, kind, now.minutes);
   renderDelayBar(eroute, data);
   renderMatrix(eroute, data, kind);
-  renderNotes(eroute);
+  renderNotes(compRoute || { patterns: [] });
 }
 
 // ---------- 設定画面 ----------
-function stationOptions(selected) {
-  return STATION_ORDER.map(n => '<option value="' + escapeHtml(n) + '"' + (n === selected ? ' selected' : '') + '>' + escapeHtml(n) + '</option>').join('');
+// ルートが計算可能か: 出発駅・目的地が選ばれていて、未選択駅を含まないパターンが1つ以上ある
+function routeReady(route) {
+  if (!route || !route.origin || !route.dest) return false;
+  return route.patterns.some(p => p.every(t => t));
+}
+// 駅の選択は2段階（路線→駅）。路線の選択状態はフィールドごとに保持する。
+const lineChoice = {};
+function fieldKey(ri, f, pi, si) { return ri + '|' + f + '|' + (pi === undefined ? '' : pi) + '|' + (si === undefined ? '' : si); }
+function defaultLineFor(station) {
+  if (!station) return '';
+  const svc = SERVICES.find(s => s.idx.has(station));
+  return svc ? svc.id : '';
+}
+function stationField(ri, f, value, pi, si) {
+  const key = fieldKey(ri, f, pi, si);
+  let line = lineChoice[key];
+  if (line === undefined) line = defaultLineFor(value);
+  const svc = SERVICES.find(s => s.id === line) || null;
+  const piAttr = pi === undefined ? '' : ' data-pi="' + pi + '"';
+  const siAttr = si === undefined ? '' : ' data-si="' + si + '"';
+  let html = '<span class="station-field"><select class="line-sel" data-lf="' + f + '" data-ri="' + ri + '"' + piAttr + siAttr + '>' +
+    '<option value="">路線を選ぶ</option>' +
+    SERVICES.map(s => '<option value="' + s.id + '"' + (s.id === line ? ' selected' : '') + '>' + escapeHtml(s.name) + '</option>').join('') +
+    '</select>';
+  html += '<select class="st-sel" data-f="' + f + '" data-ri="' + ri + '"' + piAttr + siAttr + '>' +
+    '<option value="">' + (svc ? '駅を選ぶ' : 'まず路線を選んでください') + '</option>';
+  if (svc) html += svc.stations.map(n => '<option value="' + escapeHtml(n) + '"' + (n === value ? ' selected' : '') + '>' + escapeHtml(n) + '</option>').join('');
+  html += '</select></span>';
+  return html;
 }
 function showSettings() {
   $('#view-main').hidden = true;
@@ -498,13 +549,13 @@ function buildSettings() {
     ed.className = 'route-editor';
     let html = '<h3>ルート ' + (ri + 1) + '<button type="button" class="icon-btn" data-act="del-route" data-ri="' + ri + '" aria-label="ルートを削除">×</button></h3>';
     html += '<label class="field-label">ルート名</label><input type="text" data-f="name" data-ri="' + ri + '" value="' + escapeHtml(r.name || '') + '" placeholder="例：帰宅">';
-    html += '<label class="field-label">出発駅</label><select data-f="origin" data-ri="' + ri + '">' + stationOptions(r.origin) + '</select>';
-    html += '<label class="field-label">目的地</label><select data-f="dest" data-ri="' + ri + '">' + stationOptions(r.dest) + '</select>';
+    html += '<label class="field-label">出発駅</label>' + stationField(ri, 'origin', r.origin);
+    html += '<label class="field-label">目的地</label>' + stationField(ri, 'dest', r.dest);
     r.patterns.forEach((trs, pi) => {
       html += '<div class="pattern-editor"><div class="p-head"><span>パターン ' + (pi + 1) + '（乗り換え駅の並び）</span>' +
         '<button type="button" class="icon-btn" data-act="del-pattern" data-ri="' + ri + '" data-pi="' + pi + '" aria-label="パターンを削除">×</button></div>';
       trs.forEach((st, si) => {
-        html += '<div class="transfer-row"><select data-f="transfer" data-ri="' + ri + '" data-pi="' + pi + '" data-si="' + si + '">' + stationOptions(st) + '</select>' +
+        html += '<div class="transfer-row">' + stationField(ri, 'transfer', st, pi, si) +
           '<button type="button" class="icon-btn" data-act="del-transfer" data-ri="' + ri + '" data-pi="' + pi + '" data-si="' + si + '" aria-label="乗り換え駅を削除">−</button></div>';
       });
       html += '<button type="button" class="btn ghost small" data-act="add-transfer" data-ri="' + ri + '" data-pi="' + pi + '">＋ 乗り換え駅を追加</button></div>';
@@ -520,6 +571,18 @@ document.addEventListener('change', e => {
   if (t.id === 'odpt-token') { localStorage.setItem(LS.token, t.value.trim()); delayState = { ok: false, reason: 'no-token', per: {} }; fetchDelays(); return; }
   const ri = parseInt(t.dataset.ri || '-1', 10);
   if (ri < 0 || !routes[ri]) return;
+  if (t.classList && t.classList.contains('line-sel')) {
+    const f = t.dataset.lf;
+    lineChoice[fieldKey(ri, f, t.dataset.pi, t.dataset.si)] = t.value;
+    const svc = SERVICES.find(s => s.id === t.value) || null;
+    const cur = f === 'origin' ? routes[ri].origin : f === 'dest' ? routes[ri].dest : routes[ri].patterns[+t.dataset.pi][+t.dataset.si];
+    if (!svc || !svc.idx.has(cur)) {
+      if (f === 'origin') routes[ri].origin = '';
+      else if (f === 'dest') routes[ri].dest = '';
+      else routes[ri].patterns[+t.dataset.pi][+t.dataset.si] = '';
+    }
+    saveRoutes(); buildSettings(); return;
+  }
   if (t.dataset.f === 'name') routes[ri].name = t.value;
   else if (t.dataset.f === 'origin') routes[ri].origin = t.value;
   else if (t.dataset.f === 'dest') routes[ri].dest = t.value;
@@ -532,14 +595,14 @@ document.addEventListener('click', e => {
   const ri = +b.dataset.ri, pi = +b.dataset.pi, si = +b.dataset.si;
   const act = b.dataset.act;
   if (act === 'del-route') { routes.splice(ri, 1); if (activeRoute >= routes.length) activeRoute = Math.max(routes.length - 1, 0); }
-  else if (act === 'add-pattern') routes[ri].patterns.push([STATION_ORDER[0]]);
+  else if (act === 'add-pattern') routes[ri].patterns.push(['']);
   else if (act === 'del-pattern') routes[ri].patterns.splice(pi, 1);
-  else if (act === 'add-transfer') routes[ri].patterns[pi].push(STATION_ORDER[0]);
+  else if (act === 'add-transfer') routes[ri].patterns[pi].push('');
   else if (act === 'del-transfer') routes[ri].patterns[pi].splice(si, 1);
   saveRoutes(); buildSettings();
 });
 $('#add-route').addEventListener('click', () => {
-  routes.push({ name: '', origin: STATION_ORDER[0], dest: STATION_ORDER[STATION_ORDER.length - 1], patterns: [[]] });
+  routes.push({ name: '', origin: '', dest: '', patterns: [[]] });
   saveRoutes(); buildSettings();
 });
 $('#settings-close').addEventListener('click', hideSettings);
@@ -555,12 +618,17 @@ $('#day-hol').addEventListener('click', () => { daySetting = 'hol'; localStorage
 async function fetchDelays() {
   const token = (localStorage.getItem(LS.token) || '').trim();
   if (!token) { delayState = { ok: false, reason: 'no-token', per: {} }; render(); return; }
-  const ops = ['odpt:Operator:TokyoMetro', 'odpt:Operator:Tokyu', 'odpt:Operator:JR-East'];
+  const ops = ['odpt:Operator:TokyoMetro', 'odpt:Operator:Toei', 'odpt:Operator:Tokyu', 'odpt:Operator:JR-East',
+    'odpt:Operator:Odakyu', 'odpt:Operator:Keio', 'odpt:Operator:Seibu', 'odpt:Operator:Tobu',
+    'odpt:Operator:Keisei', 'odpt:Operator:Keikyu', 'odpt:Operator:Sotetsu',
+    'odpt:Operator:YokohamaMinatomiraiRailway', 'odpt:Operator:SaitamaRailway', 'odpt:Operator:TokyoWaterfrontAreaRapidTransit'];
   try {
-    const results = await Promise.all(ops.map(op =>
+    const settled = await Promise.all(ops.map(op =>
       fetch('https://api.odpt.org/api/v4/odpt:TrainInformation?odpt:operator=' + encodeURIComponent(op) +
             '&acl:consumerKey=' + encodeURIComponent(token))
-        .then(r => { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })));
+        .then(r => { if (!r.ok) throw new Error('http ' + r.status); return r.json(); })
+        .catch(() => [])));
+    const results = settled;
     const per = {};
     for (const items of results) {
       if (!Array.isArray(items)) continue;
