@@ -62,12 +62,12 @@ function saveRoutes() {
 }
 
 // ---------- 方向（行き／帰り） ----------
-// route.dir: 'kaeri' = 登録どおり origin→dest（既定）、'iki' = origin と dest を入れ替えた向き。
+// route.dir: 'iki' = 登録どおり origin→dest（既定）、'kaeri' = origin と dest を入れ替えた向き。
 // 方向はルートオブジェクトに持たせて nk_routes に一緒に保存する。
-// 既存の保存データには dir が無いので、その場合は 'kaeri' として扱う（後方互換）。
-function routeDir(route) { return route && route.dir === 'iki' ? 'iki' : 'kaeri'; }
+// 既存の保存データには dir が無いので、その場合は 'iki'（登録どおり）として扱う。
+function routeDir(route) { return route && route.dir === 'kaeri' ? 'kaeri' : 'iki'; }
 function effectiveRoute(route) {
-  if (!route || routeDir(route) === 'kaeri') return route;
+  if (!route || routeDir(route) === 'iki') return route;
   return {
     name: route.name,
     origin: route.dest,
