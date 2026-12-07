@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>のりかえ比較</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1220'/%3E%3Ccircle cx='11' cy='21' r='4' fill='none' stroke='%2338bdf8' stroke-width='2.5'/%3E%3Ccircle cx='21' cy='11' r='4' fill='none' stroke='%23ff6b9d' stroke-width='2.5'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="brand">NORIKAE HIKAKU</div>
+  <div class="header-row">
+    <h1>のりかえ比較</h1>
+    <div class="clock" id="clock">--:--</div>
+  </div>
+  <p class="tagline">乗り換え駅をピン留めして比べる</p>
+</header>
+
+<main>
+  <!-- ルート切替 -->
+  <nav class="route-bar" id="route-bar" aria-label="ルート切替"></nav>
+
+  <!-- メイン画面 -->
+  <div id="view-main">
+    <!-- 方向切替（行き／帰り） -->
+    <div class="dir-bar" id="dir-bar">
+      <div class="seg dir-seg" role="group" aria-label="行き・帰り切替">
+        <button type="button" id="dir-iki">行き</button>
+        <button type="button" id="dir-kaeri">帰り</button>
+      </div>
+    </div>
+
+    <section class="hero" id="hero" aria-label="次の電車"></section>
+
+    <div class="delay-bar" id="delay-bar">遅延情報なし</div>
+
+    <div class="controls">
+      <div class="seg" role="group" aria-label="優先モード">
+        <button type="button" id="mode-fast">最速</button>
+        <button type="button" id="mode-easy">楽さ優先</button>
+      </div>
+      <div class="seg" role="group" aria-label="平日・土休日">
+        <button type="button" id="day-auto">自動</button>
+        <button type="button" id="day-wd">平日</button>
+        <button type="button" id="day-hol">土休日</button>
+      </div>
+    </div>
+
+    <section class="matrix-wrap" aria-label="パターン比較">
+      <div class="matrix" id="matrix"></div>
+      <p class="empty-note" id="matrix-empty" hidden>表示できる電車がありません。ルート設定と時刻を確認してください。</p>
+    </section>
+
+    <section class="notes" id="transfer-notes" aria-label="乗り換え構造メモ"></section>
+  </div>
+
+  <!-- 設定画面 -->
+  <div id="view-settings" hidden>
+    <section class="panel">
+      <h2>ルート設定</h2>
+      <p class="hint">出発駅・目的地と、ピン留めする乗り換え駅のパターンを登録します。設定はこの端末の中だけに保存されます。</p>
+      <div id="route-editors"></div>
+      <button type="button" class="btn ghost" id="add-route">＋ ルートを追加</button>
+    </section>
+
+    <section class="panel">
+      <h2>遅延情報（ODPT）</h2>
+      <p class="hint">公共交通オープンデータセンター（ODPT）の運行情報を使うには、ご自身のアクセストークンが必要です。トークンはこの端末の中だけに保存され、外部に送信されることはありません（ODPT APIへの問い合わせにのみ使います）。</p>
+      <label class="field-label" for="odpt-token">ODPT アクセストークン</label>
+      <input type="text" id="odpt-token" placeholder="トークンを貼り付け" autocomplete="off" spellcheck="false">
+      <p class="hint">トークンは <a href="https://developer.odpt.org/" target="_blank" rel="noopener">ODPT開発者サイト</a> で無料登録して取得できます。未設定の路線は「遅延情報なし」と表示されます。</p>
+    </section>
+
+    <section class="panel">
+      <h2>データについて</h2>
+      <p class="hint">時刻表は駅探（交通新聞社）の公開時刻表（2026年3月14日改正ダイヤ）をもとに作成した静的データです。実際の運行と異なる場合があります。平日／土休日の自動判定は土日のみで、祝日は手動で切り替えてください。最低乗り換え分数は駅の構造調査に基づく目安で、構造メモのない駅は3分です。</p>
+      <button type="button" class="btn" id="settings-close">メイン画面に戻る</button>
+    </section>
+  </div>
+
+  <footer class="site-footer">
+    <p class="micro">TIMETABLE — EKITAN / KOTSU SHIMBUNSHA ・ STATUS — ODPT</p>
+    <p class="foot-note">時刻は時刻表ベースの計算値です。遅延がある場合は概算として加算しています。必ず駅の案内でも確認してください。</p>
+  </footer>
+</main>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
