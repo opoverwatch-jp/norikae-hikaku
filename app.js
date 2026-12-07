@@ -108,7 +108,7 @@ function median(arr) {
 }
 
 // ---------- 経路計算 ----------
-function chooseLeg(a, b, prevSvcId, kind) {
+function chooseLegCands(a, b, prevSvcId, kind) {
   const cands = [];
   for (const svc of SERVICES) {
     if (!svc.idx.has(a) || !svc.idx.has(b)) continue;
@@ -121,14 +121,22 @@ function chooseLeg(a, b, prevSvcId, kind) {
     cands.push({ svc, dir, ia, ib, med });
   }
   cands.sort((x, y) => ((x.svc.id === prevSvcId) - (y.svc.id === prevSvcId)) || (x.med - y.med));
-  return cands[0] || null;
+  return cands;
+}
+function chooseLeg(a, b, prevSvcId, kind) {
+  return chooseLegCands(a, b, prevSvcId, kind)[0] || null;
 }
 function resolveLegs(points, kind) {
   const legs = []; let prev = null;
   for (let i = 0; i < points.length - 1; i++) {
-    const leg = chooseLeg(points[i], points[i + 1], prev, kind);
-    if (!leg) return null;
-    leg.sorted = svcRunsSorted(leg, kind);
+    const cands = chooseLegCands(points[i], points[i + 1], prev, kind);
+    if (!cands.length) return null;
+    // 主サービス（cands[0]）を leg 本体とし、全候補をフォールバック用に保持する。
+    // 主サービスの列車が尽きた時間帯でも、同じ区間を走る別サービス
+    // （例: 松戸→取手の各停が終わった後の常磐快速）で接続を続けられるようにするため。
+    const leg = cands[0];
+    for (const c of cands) c.sorted = svcRunsSorted(c, kind);
+    leg.cands = cands;
     legs.push(leg); prev = leg.svc.id;
   }
   return legs;
@@ -143,27 +151,33 @@ function svcRunsSorted(leg, kind) {
   _sortedCache.set(key, rs);
   return rs;
 }
-// firstRun を legs[0] の列車として、points 間の接続を最後までたどる
+// firstRun を legs[0] の列車として、points 間の接続を最後までたどる。
+// 各レグは主サービスを優先し、接続できる列車がない場合に限り候補サービスを
+// 優先順に試す（主サービスで接続できるケースの挙動は従来と同一）。
 function simulate(legs, points, kind, firstRun) {
   let cur = firstRun;
+  let curCand = legs[0]; // leg0 は行生成と一致する主サービス固定。到着時刻の駅indexは実際に乗った候補のものを使う
   const waits = []; const used = [legs[0].svc.id];
   const hops = [{ st: points[0], dep: firstRun.times.get(legs[0].ia), type: firstRun.type, dest: firstRun.dest }];
   for (let li = 1; li < legs.length; li++) {
-    const leg = legs[li], prevLeg = legs[li - 1];
-    const arr = cur.times.get(prevLeg.ib);
+    const leg = legs[li];
+    const arr = cur.times.get(curCand.ib);
     if (arr == null) return null;
     const ready = arr + minTransfer(points[li]);
-    let nxt = null;
-    for (const r of leg.sorted) {
-      if (r.times.get(leg.ia) >= ready) { nxt = r; break; }
+    let nxt = null, nxtCand = null;
+    for (const cand of leg.cands) {
+      for (const r of cand.sorted) {
+        if (r.times.get(cand.ia) >= ready) { nxt = r; nxtCand = cand; break; }
+      }
+      if (nxt) break;
     }
     if (!nxt) return null;
-    waits.push(nxt.times.get(leg.ia) - arr);
-    used.push(leg.svc.id);
-    hops.push({ st: points[li], dep: nxt.times.get(leg.ia), type: nxt.type, dest: nxt.dest });
-    cur = nxt;
+    waits.push(nxt.times.get(nxtCand.ia) - arr);
+    used.push(nxtCand.svc.id);
+    hops.push({ st: points[li], dep: nxt.times.get(nxtCand.ia), type: nxt.type, dest: nxt.dest });
+    cur = nxt; curCand = nxtCand;
   }
-  const arrDest = cur.times.get(legs[legs.length - 1].ib);
+  const arrDest = cur.times.get(curCand.ib);
   if (arrDest == null) return null;
   return { arr: arrDest, waits, used, hops };
 }
