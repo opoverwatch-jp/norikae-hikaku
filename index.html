@@ -52,6 +52,19 @@
       </div>
     </div>
 
+    <div class="timespec">
+      <div class="seg" role="group" aria-label="検索時刻">
+        <button type="button" id="ts-now">現在時刻</button>
+        <button type="button" id="ts-spec">時刻を指定</button>
+      </div>
+      <div class="timespec-panel" id="ts-panel" hidden>
+        <button type="button" class="ts-qbtn" id="ts-today">今日</button>
+        <button type="button" class="ts-qbtn" id="ts-tomorrow">明日</button>
+        <input type="date" id="ts-date" aria-label="日付">
+        <input type="time" id="ts-time" aria-label="時刻">
+      </div>
+    </div>
+
     <section class="matrix-wrap" aria-label="パターン比較">
       <div class="matrix" id="matrix"></div>
       <p class="empty-note" id="matrix-empty" hidden>表示できる電車がありません。ルート設定と時刻を確認してください。</p>

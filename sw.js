@@ -2,7 +2,7 @@
 /* のりかえ比較 — オフラインキャッシュ用 Service Worker。
    アプリ一式を初回アクセス時に端末へ保存し、以降はキャッシュ優先で表示する。
    外部オリジン（ODPT API等）は横取りせず、通常の通信に任せる。 */
-const CACHE_NAME = 'norikae-v4';
+const CACHE_NAME = 'norikae-v5';
 const PRECACHE_URLS = [
   './',
   './index.html',

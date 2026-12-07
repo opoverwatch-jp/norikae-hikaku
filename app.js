@@ -25,6 +25,9 @@ let activeRoute = Math.min(parseInt(localStorage.getItem(LS.active) || '0', 10) 
 let mode = localStorage.getItem(LS.mode) || 'fast';           // 'fast' | 'easy'
 let daySetting = localStorage.getItem(LS.day) || 'auto';      // 'auto' | 'wd' | 'hol'
 let delayState = { ok: false, reason: 'no-token', per: {} };
+// 時刻指定モード: null = 現在時刻。指定時は { dateStr, timeStr, minutes, autoKind, display }。
+// 端末には保存しない（リロードで現在時刻モードに戻る）。
+let timeSpec = null;
 
 // ---------- 色設計（表示専用） ----------
 // パターン列ごとの固有色（最大3パターン）
@@ -97,7 +100,27 @@ function serviceNow() {
   const dow = date.getDay();
   return { minutes, autoKind: (dow === 0 || dow === 6) ? 'hol' : 'wd' };
 }
-function currentKind() { return daySetting === 'auto' ? serviceNow().autoKind : daySetting; }
+// 検索の起点となる時刻。指定モードでは指定日時の分・曜日種別を返す。
+// 3時より前の時刻は serviceNow と同じく前日のダイヤ（+1440分）として扱う。
+function activeMoment() {
+  if (timeSpec) return { minutes: timeSpec.minutes, autoKind: timeSpec.autoKind };
+  return serviceNow();
+}
+function currentKind() { return daySetting === 'auto' ? activeMoment().autoKind : daySetting; }
+function dateStrOf(d) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+function makeSpec(dateStr, timeStr) {
+  const dp = dateStr.split('-').map(Number);
+  const tp = timeStr.split(':').map(Number);
+  if (dp.length !== 3 || tp.length !== 2 || dp.some(isNaN) || tp.some(isNaN)) return null;
+  const svc = new Date(dp[0], dp[1] - 1, dp[2]);
+  let minutes = tp[0] * 60 + tp[1];
+  if (tp[0] < 3) { minutes += 1440; svc.setDate(svc.getDate() - 1); }
+  const dow = svc.getDay();
+  return { dateStr, timeStr, minutes, autoKind: (dow === 0 || dow === 6) ? 'hol' : 'wd',
+           display: new Date(dp[0], dp[1] - 1, dp[2]) };
+}
 function minTransfer(st) {
   const info = TRANSFER_INFO[st];
   return info ? info.min : DEFAULT_MIN_TRANSFER;
@@ -332,9 +355,9 @@ function renderHero(route, data, kind, nowMin) {
     hero.style.removeProperty('--pc');
     let lastTxt = '';
     const lastDeps = data.lasts.filter(x => x != null);
-    if (lastDeps.length) lastTxt = '<div class="sub">本日の最終便は ' + fmt(Math.max(...lastDeps)) + ' 発でした。</div>';
+    if (lastDeps.length) lastTxt = '<div class="sub">' + (timeSpec ? '指定日の' : '本日の') + '最終便は ' + fmt(Math.max(...lastDeps)) + ' 発でした。</div>';
     hero.innerHTML = '<div class="hero-label"><span>NEXT TRAIN</span><span class="hero-day">' + dayLabel + '</span></div>' +
-      '<div class="hero-empty">本日の電車は終了しました' + lastTxt + '</div>';
+      '<div class="hero-empty">' + (timeSpec ? '指定した日時の電車は終了しました' : '本日の電車は終了しました') + lastTxt + '</div>';
     return;
   }
   const row = data.rows[0];
@@ -348,10 +371,18 @@ function renderHero(route, data, kind, nowMin) {
   const diff = cell && fastest >= 0 && row.cells[fastest] ? cell.arrAdj - row.cells[fastest].arrAdj : 0;
   let html = '<div class="hero-label"><span>NEXT TRAIN — ' + escapeHtml(route.origin) + ' 発</span>' +
     '<span class="hero-day">' + dayLabel + '</span></div>';
-  html += '<div class="hero-main"><div class="hero-time">' + fmt(row.dep) + '</div>' +
-    '<div class="hero-count"><div class="num">' + remain + '</div><div class="unit">分後 発車</div></div></div>';
+  let countHtml;
+  if (timeSpec) {
+    const wdays = ['日', '月', '火', '水', '木', '金', '土'];
+    const dd = timeSpec.display;
+    countHtml = '<div class="hero-count"><div class="num spec-num">' + (dd.getMonth() + 1) + '/' + dd.getDate() + '</div>' +
+      '<div class="unit">（' + wdays[dd.getDay()] + '）' + escapeHtml(timeSpec.timeStr) + ' 指定</div></div>';
+  } else {
+    countHtml = '<div class="hero-count"><div class="num">' + remain + '</div><div class="unit">分後 発車</div></div>';
+  }
+  html += '<div class="hero-main"><div class="hero-time">' + fmt(row.dep) + '</div>' + countHtml + '</div>';
   html += '<div class="hero-train">' + lineDot(row.svcId) + escapeHtml(row.run.type) + ' ' + escapeHtml(row.run.dest) + '行き' +
-    '<span class="dest"> — ' + remainTxt + '</span></div>';
+    (timeSpec ? '' : '<span class="dest"> — ' + remainTxt + '</span>') + '</div>';
   if (cell) {
     html += '<div class="hero-result"><span class="pat">' + escapeHtml(patternLabel(pat.transfers)) + '</span>' +
       '<span class="arr"><b>' + fmt(cell.arrAdj) + '</b> ' + escapeHtml(route.dest) + '着' +
@@ -377,7 +408,7 @@ function renderHero(route, data, kind, nowMin) {
   if (nowMin >= 22 * 60 && ri >= 0 && data.lasts[ri] != null) {
     const lastRemain = data.lasts[ri] - nowMin;
     html += '<div class="hero-last"><span>このパターンの最終便 <b>' + fmt(data.lasts[ri]) + ' 発</b></span>' +
-      '<span>あと <b>' + Math.max(lastRemain, 0) + '分</b></span></div>';
+      (timeSpec ? '' : '<span>あと <b>' + Math.max(lastRemain, 0) + '分</b></span>') + '</div>';
   }
   hero.innerHTML = html;
 }
@@ -512,16 +543,32 @@ function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
+function syncTimeSpecUI() {
+  $('#ts-now').classList.toggle('active', !timeSpec);
+  $('#ts-spec').classList.toggle('active', !!timeSpec);
+  $('#ts-panel').hidden = !timeSpec;
+  if (!timeSpec) return;
+  const today = new Date();
+  const tomorrow = new Date(); tomorrow.setDate(tomorrow.getDate() + 1);
+  $('#ts-today').classList.toggle('active', timeSpec.dateStr === dateStrOf(today));
+  $('#ts-tomorrow').classList.toggle('active', timeSpec.dateStr === dateStrOf(tomorrow));
+  // 入力中の欄は上書きしない（定期再描画で選択が飛ばないように）
+  if (document.activeElement !== $('#ts-date')) $('#ts-date').value = timeSpec.dateStr;
+  if (document.activeElement !== $('#ts-time')) $('#ts-time').value = timeSpec.timeStr;
+}
+
 function render() {
-  const now = serviceNow();
+  const real = serviceNow();
+  const start = activeMoment();
   const kind = currentKind();
-  $('#clock').textContent = fmt(now.minutes % 1440);
+  $('#clock').textContent = fmt(real.minutes % 1440);
   renderRouteBar();
   $('#mode-fast').classList.toggle('active', mode === 'fast');
   $('#mode-easy').classList.toggle('active', mode === 'easy');
   $('#day-auto').classList.toggle('active', daySetting === 'auto');
   $('#day-wd').classList.toggle('active', daySetting === 'wd');
   $('#day-hol').classList.toggle('active', daySetting === 'hol');
+  syncTimeSpecUI();
   const route = routes[activeRoute] || null;
   const eroute = route ? effectiveRoute(route) : null;
   const dir = routeDir(route);
@@ -530,8 +577,8 @@ function render() {
   $('#dir-bar').style.display = route ? '' : 'none';
   const ready = !!eroute && routeReady(eroute);
   const compRoute = ready ? Object.assign({}, eroute, { patterns: eroute.patterns.filter(p => p.every(t => t)) }) : null;
-  const data = compRoute ? computeRoute(compRoute, kind, now.minutes) : null;
-  renderHero(eroute, data, kind, now.minutes);
+  const data = compRoute ? computeRoute(compRoute, kind, start.minutes) : null;
+  renderHero(eroute, data, kind, start.minutes);
   renderDelayBar(eroute, data);
   renderMatrix(eroute, data, kind);
   renderNotes(compRoute || { patterns: [] });
@@ -653,6 +700,35 @@ $('#mode-easy').addEventListener('click', () => { mode = 'easy'; localStorage.se
 $('#day-auto').addEventListener('click', () => { daySetting = 'auto'; localStorage.setItem(LS.day, daySetting); render(); });
 $('#day-wd').addEventListener('click', () => { daySetting = 'wd'; localStorage.setItem(LS.day, daySetting); render(); });
 $('#day-hol').addEventListener('click', () => { daySetting = 'hol'; localStorage.setItem(LS.day, daySetting); render(); });
+// 時刻指定（保存しない。リロードで解除される）
+function enableSpec() {
+  const now = new Date();
+  const dv = dateStrOf(now);
+  const tv = String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+  $('#ts-date').value = dv;
+  $('#ts-time').value = tv;
+  timeSpec = makeSpec(dv, tv);
+  render();
+}
+function quickSpecDay(offset) {
+  const d = new Date(); d.setDate(d.getDate() + offset);
+  const dv = dateStrOf(d);
+  let tv = $('#ts-time').value;
+  if (!tv) { tv = '08:00'; $('#ts-time').value = tv; }
+  $('#ts-date').value = dv;
+  timeSpec = makeSpec(dv, tv);
+  render();
+}
+function specFromInputs() {
+  const spec = makeSpec($('#ts-date').value || '', $('#ts-time').value || '');
+  if (spec) { timeSpec = spec; render(); }
+}
+$('#ts-now').addEventListener('click', () => { timeSpec = null; render(); });
+$('#ts-spec').addEventListener('click', () => { if (!timeSpec) enableSpec(); });
+$('#ts-today').addEventListener('click', () => quickSpecDay(0));
+$('#ts-tomorrow').addEventListener('click', () => quickSpecDay(1));
+$('#ts-date').addEventListener('change', specFromInputs);
+$('#ts-time').addEventListener('change', specFromInputs);
 
 // ---------- 遅延情報（ODPT） ----------
 async function fetchDelays() {
