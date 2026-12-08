@@ -171,6 +171,25 @@ main { max-width: 560px; margin: 0 auto; padding: 0 16px 32px; }
 .seg button + button { border-left: none; }
 .seg button.active { background: var(--accent); color: #ffffff; }
 .seg button#mode-easy.active { background: var(--accent); color: #ffffff; }
+.refresh-btn {
+  appearance: none; border: none; background: var(--panel); color: var(--ink);
+  border-radius: 999px; box-shadow: var(--shadow);
+  padding: 8px 16px; font-size: 13.5px; font-weight: 700; font-family: inherit; cursor: pointer;
+  flex: 0 0 auto; align-self: center;
+}
+.refresh-btn:disabled { color: var(--muted); cursor: default; }
+.refresh-btn.updating { color: var(--accent); }
+
+/* ---------- boarded（乗車中） ---------- */
+.hero-actions { display: flex; gap: 8px; margin-top: 14px; }
+.hero-actions .btn { margin-top: 0; flex: 1; }
+.leg-row.done { opacity: 0.5; }
+.leg-tag {
+  display: inline-block; font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em;
+  background: var(--accent); color: #ffffff; border-radius: 999px;
+  padding: 1px 7px; margin-left: 6px; vertical-align: 2px;
+}
+.leg-tag.done-tag { background: var(--muted); }
 
 /* ---------- time spec（時刻指定） ---------- */
 .timespec { margin-top: 10px; }

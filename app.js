@@ -18,7 +18,7 @@ const STATION_ORDER = [];
 for (const s of SERVICES) for (const n of s.stations) if (!STATION_ORDER.includes(n)) STATION_ORDER.push(n);
 
 // ---------- 状態 ----------
-const LS = { routes: 'nk_routes', active: 'nk_active', mode: 'nk_mode', day: 'nk_day', token: 'nk_odpt_token' };
+const LS = { routes: 'nk_routes', active: 'nk_active', mode: 'nk_mode', day: 'nk_day', token: 'nk_odpt_token', boarded: 'nk_boarded' };
 let routes = [];
 try { routes = JSON.parse(localStorage.getItem(LS.routes) || '[]'); } catch (e) { routes = []; }
 let activeRoute = Math.min(parseInt(localStorage.getItem(LS.active) || '0', 10) || 0, Math.max(routes.length - 1, 0));
@@ -31,6 +31,24 @@ let heroDepMin = null;
 // 時刻指定モード: null = 現在時刻。指定時は { dateStr, timeStr, minutes, autoKind, display }。
 // 端末には保存しない（リロードで現在時刻モードに戻る）。
 let timeSpec = null;
+
+// ---------- 乗車状態（「乗った」ボタン） ----------
+// boarded = { routeIdx, dir, kind, dateStr, transfers, fixed: [{svcId, dep}], legIdx }
+// fixed は乗車済みレグ（0..legIdx）の列車固定情報。legIdx が今乗っているレグ。
+// パターンは押した時点の推奨パターンで固定する。localStorage に保存し、
+// 同じ運行日で目的地到着前なら再読み込みでも復元する。
+let boarded = null;
+try { boarded = JSON.parse(localStorage.getItem(LS.boarded) || 'null'); } catch (e) { boarded = null; }
+if (!boarded || typeof boarded !== 'object' || !Array.isArray(boarded.fixed) || !Array.isArray(boarded.transfers)) boarded = null;
+function saveBoarded() { if (boarded) localStorage.setItem(LS.boarded, JSON.stringify(boarded)); }
+function clearBoarded() { boarded = null; localStorage.removeItem(LS.boarded); }
+// 運行日（3時前は前日扱い、serviceNow と同じ）の日付文字列。
+function serviceDateStr() {
+  const now = new Date();
+  const d = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (now.getHours() < 3) d.setDate(d.getDate() - 1);
+  return dateStrOf(d);
+}
 
 // ---------- 色設計（表示専用） ----------
 // パターン列ごとの固有色（最大3パターン）
@@ -377,6 +395,11 @@ function renderHero(route, data, kind, nowMin) {
       '<div class="hero-empty">ルートが未登録です<div class="sub">「設定」から出発駅・目的地・乗り換えパターンを登録してください。</div></div>';
     return;
   }
+  // 乗車中はヒーローを乗車表示に切り替える（現在時刻モードのみ）。
+  if (!timeSpec && boarded && boarded.routeIdx === activeRoute && boarded.dir === routeDir(routes[activeRoute])) {
+    const j = buildBoardedJourney(route);
+    if (j) { renderBoardedHero(hero, route, j, nowMin); return; }
+  }
   if (!data) {
     hero.style.removeProperty('--pc');
     hero.innerHTML = '<div class="hero-label"><span>NEXT TRAIN</span></div>' +
@@ -439,12 +462,178 @@ function renderHero(route, data, kind, nowMin) {
     });
     html += '</div>';
   }
+  if (cell && !timeSpec) {
+    html += '<div class="hero-actions"><button type="button" class="btn board-btn" id="board-btn">乗った</button></div>';
+  }
   if (nowMin >= 22 * 60 && ri >= 0 && data.lasts[ri] != null) {
     const lastRemain = data.lasts[ri] - nowMin;
     html += '<div class="hero-last"><span>このパターンの最終便 <b>' + fmt(data.lasts[ri]) + ' 発</b></span>' +
       (timeSpec ? '' : '<span>あと <b>' + Math.max(lastRemain, 0) + '分</b></span>') + '</div>';
   }
   hero.innerHTML = html;
+  const bb = document.getElementById('board-btn');
+  if (bb) bb.addEventListener('click', () => startBoarding(data, ri, kind));
+}
+
+// ---------- 乗車状態の計算と描画 ----------
+// 「乗った」を押した時点のヒーロー（先頭行×推奨パターン）から乗車を開始する。
+function startBoarding(data, ri, kind) {
+  const row = data.rows[0];
+  const cell = row && row.cells[ri];
+  if (!cell || !cell.res || !cell.res.legInfo || !cell.res.legInfo.length) return;
+  const li0 = cell.res.legInfo[0];
+  boarded = {
+    routeIdx: activeRoute,
+    dir: routeDir(routes[activeRoute]),
+    kind: kind,
+    dateStr: serviceDateStr(),
+    transfers: data.patterns[ri].transfers.slice(),
+    fixed: [{ svcId: li0.svcId, dep: li0.dep }],
+    legIdx: 0
+  };
+  saveBoarded();
+  render();
+}
+// 乗車中の旅程を組み立てる。乗車済みレグは固定した列車でたどり、
+// 未乗車レグは「遅延込み到着＋最低乗換時間」を満たす最初の電車を毎回選び直す
+// （遅延が変われば接続も自動で組み直される）。
+// 妥当でなくなった場合（運行日が変わった・固定列車が見つからない・到着を過ぎた）は
+// 乗車状態を破棄して null を返す。未乗車レグの接続が無い場合は broken で返す。
+function buildBoardedJourney(eroute) {
+  if (!boarded) return null;
+  if (boarded.dateStr !== serviceDateStr()) { clearBoarded(); return null; }
+  const points = [eroute.origin, ...boarded.transfers, eroute.dest];
+  if (points.some(p => !p)) { clearBoarded(); return null; }
+  const legs = resolveLegs(points, boarded.kind);
+  if (!legs) { clearBoarded(); return null; }
+  const nowMin = serviceNow().minutes;
+  const infos = [];
+  let prevArrAdj = null;
+  for (let i = 0; i < legs.length; i++) {
+    const leg = legs[i];
+    let run = null, candUsed = null;
+    if (i <= boarded.legIdx) {
+      const fx = boarded.fixed[i];
+      if (!fx) { clearBoarded(); return null; }
+      for (const cand of leg.cands) {
+        const found = cand.sorted.find(r => cand.svc.id === fx.svcId && r.times.get(cand.ia) === fx.dep);
+        if (found) { run = found; candUsed = cand; break; }
+      }
+      if (!run) { clearBoarded(); return null; }
+    } else {
+      let ready = prevArrAdj + minTransfer(points[i]);
+      // 表示中の接続だけは「今からでも乗れる電車」に寄せる（押し忘れ対策）。
+      if (i === boarded.legIdx + 1) ready = Math.max(ready, nowMin);
+      for (const cand of leg.cands) {
+        for (const r of cand.sorted) {
+          if (r.times.get(cand.ia) >= ready) { run = r; candUsed = cand; break; }
+        }
+        if (run) break;
+      }
+      if (!run) return { broken: true, points, infos, legIdx: boarded.legIdx, kind: boarded.kind, finalArrAdj: null };
+    }
+    const dep = run.times.get(candUsed.ia);
+    const arr = run.times.get(candUsed.ib);
+    if (dep == null || arr == null) { clearBoarded(); return null; }
+    const d = delayOf(candUsed.svc.id);
+    infos.push({ svcId: candUsed.svc.id, type: run.type, dest: run.dest,
+                 board: points[i], dep, alight: points[i + 1], arr,
+                 arrAdj: arr + d.min, delayMin: d.min, suspended: d.suspended });
+    prevArrAdj = arr + d.min;
+  }
+  const finalArrAdj = infos[infos.length - 1].arrAdj;
+  // 目的地の到着（遅延込み）を過ぎたら自動解除する。
+  if (nowMin >= finalArrAdj) { clearBoarded(); return null; }
+  return { broken: false, points, infos, legIdx: boarded.legIdx, kind: boarded.kind, finalArrAdj };
+}
+function boardedLegsHtml(j) {
+  let html = '<div class="hero-legs">';
+  j.infos.forEach((lg, i) => {
+    if (i > 0) {
+      html += '<div class="leg-xfer"><span class="xfer-label">乗り換え</span>' +
+        '<span class="xfer-wait">待ち ' + Math.max(j.infos[i].dep - j.infos[i - 1].arrAdj, 0) + '分</span></div>';
+    }
+    const cls = i < j.legIdx ? ' done' : (i === j.legIdx ? ' riding' : '');
+    const tag = i < j.legIdx ? '<span class="leg-tag done-tag">済</span>'
+      : (i === j.legIdx ? '<span class="leg-tag">乗車中</span>' : '');
+    html += '<div class="leg-row' + cls + '">' + lineDot(lg.svcId) + '<div class="leg-body">' +
+      '<div class="leg-main"><b>' + escapeHtml(lg.board) + '</b> ' + fmt(lg.dep) + '発' +
+      '<span class="leg-arrow">→</span><b>' + escapeHtml(lg.alight) + '</b> ' + fmt(lg.arrAdj) + '着' + tag + '</div>' +
+      '<div class="leg-sub">' + escapeHtml(lg.type) + ' ' + escapeHtml(lg.dest) + '行き' +
+      (lg.delayMin ? ' ・ 遅延約' + lg.delayMin + '分（着時刻は遅延込み）' : '') +
+      (lg.suspended ? ' ・ 運休・見合わせ情報あり' : '') + '</div>' +
+      '</div></div>';
+  });
+  html += '</div>';
+  return html;
+}
+function boardedActionsHtml(canAdvance) {
+  return '<div class="hero-actions">' +
+    (canAdvance ? '<button type="button" class="btn board-btn" id="board-next-btn">乗った</button>' : '') +
+    '<button type="button" class="btn ghost board-btn" id="alight-btn">降りた</button></div>';
+}
+function attachBoardedButtons(j) {
+  const nb = document.getElementById('board-next-btn');
+  if (nb) nb.addEventListener('click', () => {
+    const nxt = j.infos[j.legIdx + 1];
+    if (!nxt || !boarded) return;
+    boarded.fixed[j.legIdx + 1] = { svcId: nxt.svcId, dep: nxt.dep };
+    boarded.legIdx++;
+    saveBoarded();
+    render();
+  });
+  const ab = document.getElementById('alight-btn');
+  if (ab) ab.addEventListener('click', () => { clearBoarded(); render(); });
+}
+function renderBoardedHero(hero, eroute, j, nowMin) {
+  const dayLabel = j.kind === 'wd' ? '平日ダイヤ' : '土休日ダイヤ';
+  hero.style.setProperty('--pc', PATTERN_COLORS[0]);
+  const cur = j.infos[j.legIdx];
+  let html;
+  if (j.broken) {
+    heroDepMin = null;
+    html = '<div class="hero-label"><span>乗車中 — ' + escapeHtml(cur.board) + ' 発</span>' +
+      '<span class="hero-day">' + dayLabel + '</span></div>' +
+      '<div class="hero-empty">この先の接続が見つかりません<div class="sub">' +
+      escapeHtml(cur.alight) + ' ' + fmt(cur.arrAdj) + '着予定です。駅の案内を確認してください。</div></div>' +
+      boardedLegsHtml(j) + boardedActionsHtml(false);
+    hero.innerHTML = html;
+    attachBoardedButtons(j);
+    return;
+  }
+  if (j.legIdx >= j.infos.length - 1) {
+    // 最終レグ：目的地への到着表示。
+    heroDepMin = null;
+    html = '<div class="hero-label"><span>乗車中 — ' + escapeHtml(eroute.dest) + ' へ</span>' +
+      '<span class="hero-day">' + dayLabel + '</span></div>' +
+      '<div class="hero-main"><div class="hero-time">' + fmt(j.finalArrAdj) + '</div>' +
+      '<div class="hero-count"><div class="num">' + Math.max(j.finalArrAdj - nowMin, 0) + '</div>' +
+      '<div class="unit">分後 到着予定</div></div></div>' +
+      '<div class="hero-train">' + lineDot(cur.svcId) + escapeHtml(cur.type) + ' ' + escapeHtml(cur.dest) + '行き' +
+      '<span class="dest"> — ' + escapeHtml(cur.board) + ' ' + fmt(cur.dep) + '発</span></div>' +
+      boardedLegsHtml(j) + boardedActionsHtml(false);
+    hero.innerHTML = html;
+    attachBoardedButtons(j);
+    return;
+  }
+  const nxt = j.infos[j.legIdx + 1];
+  const remainSec = nxt.dep * 60 - serviceNowSec();
+  heroDepMin = nxt.dep;
+  html = '<div class="hero-label"><span>NEXT TRAIN — ' + escapeHtml(nxt.board) + ' 発</span>' +
+    '<span class="hero-day">' + dayLabel + '</span></div>' +
+    '<div class="hero-main"><div class="hero-time">' + fmt(nxt.dep) + '</div>' +
+    '<div class="hero-count"><div class="num cd-num">' + Math.max(Math.floor(remainSec / 60), 0) + '</div>' +
+    '<div class="unit cd-unit">分' + String(Math.max(remainSec, 0) % 60).padStart(2, '0') + '秒後 発車</div></div></div>' +
+    '<div class="hero-train">' + lineDot(nxt.svcId) + escapeHtml(nxt.type) + ' ' + escapeHtml(nxt.dest) + '行き' +
+    '<span class="dest cd-dest"> — ' + fmtRemainSec(remainSec) + '</span></div>' +
+    '<div class="hero-result"><span class="pat">乗車中</span>' +
+    '<span class="arr"><b>' + fmt(j.finalArrAdj) + '</b> ' + escapeHtml(eroute.dest) + '着' +
+    '<span class="sub">' + escapeHtml(cur.board) + ' ' + fmt(cur.dep) + '発の電車に乗車中 ・ ' +
+    escapeHtml(cur.alight) + ' ' + fmt(cur.arrAdj) + '着予定' +
+    (cur.delayMin ? ' ・ 遅延約' + cur.delayMin + '分を含む概算' : '') + '</span></span></div>' +
+    boardedLegsHtml(j) + boardedActionsHtml(true);
+  hero.innerHTML = html;
+  attachBoardedButtons(j);
 }
 
 function renderDelayBar(route, data) {
@@ -757,6 +946,15 @@ function specFromInputs() {
   const spec = makeSpec($('#ts-date').value || '', $('#ts-time').value || '');
   if (spec) { timeSpec = spec; render(); }
 }
+// 手動更新：遅延情報を即時再取得し、再計算・再描画する。
+$('#refresh-btn').addEventListener('click', async () => {
+  const b = $('#refresh-btn');
+  if (b.disabled) return;
+  b.disabled = true; b.classList.add('updating'); b.textContent = '更新中…';
+  try { await fetchDelays(); } catch (e) { /* fetchDelays 内で処理済み */ }
+  b.disabled = false; b.classList.remove('updating'); b.textContent = '↻ 更新';
+  render();
+});
 $('#ts-now').addEventListener('click', () => { timeSpec = null; render(); });
 $('#ts-spec').addEventListener('click', () => { if (!timeSpec) enableSpec(); });
 $('#ts-today').addEventListener('click', () => quickSpecDay(0));
