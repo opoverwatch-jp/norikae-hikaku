@@ -27,6 +27,9 @@ let daySetting = localStorage.getItem(LS.day) || 'auto';      // 'auto' | 'wd' |
 let delayState = { ok: false, reason: 'no-token', per: {} };
 // ヒーローのカウントダウン対象（分）。null のとき秒ティッカーは動かない。
 let heroDepMin = null;
+// カウントダウンの単位ラベルの末尾（'発車' | '到着'）。乗車中プログレスでは
+// 次の停車駅への「到着」カウントダウンになる。
+let heroCdSuffix = '発車';
 
 // 時刻指定モード: null = 現在時刻。指定時は { dateStr, timeStr, minutes, autoKind, display }。
 // 端末には保存しない（リロードで現在時刻モードに戻る）。
@@ -153,7 +156,7 @@ function tickCount() {
   if (remSec < 0) { render(); return; }
   numEl.textContent = Math.floor(remSec / 60);
   const unitEl = document.querySelector('.cd-unit');
-  if (unitEl) unitEl.textContent = '分' + String(remSec % 60).padStart(2, '0') + '秒後 発車';
+  if (unitEl) unitEl.textContent = '分' + String(remSec % 60).padStart(2, '0') + '秒後 ' + heroCdSuffix;
   const destEl = document.querySelector('.cd-dest');
   if (destEl) destEl.textContent = ' — ' + fmtRemainSec(remSec);
 }
@@ -424,6 +427,7 @@ function renderHero(route, data, kind, nowMin) {
   const remainSec = timeSpec ? 0 : row.dep * 60 - serviceNowSec();
   const remainTxt = fmtRemainSec(remainSec);
   heroDepMin = timeSpec ? null : row.dep;
+  heroCdSuffix = '発車';
   const fastest = winnerIndex(row, data.patterns, true);
   const diff = cell && fastest >= 0 && row.cells[fastest] ? cell.arrAdj - row.cells[fastest].arrAdj : 0;
   let html = '<div class="hero-label"><span>NEXT TRAIN — ' + escapeHtml(route.origin) + ' 発</span>' +
@@ -494,51 +498,81 @@ function startBoarding(data, ri, kind) {
   saveBoarded();
   render();
 }
+// 乗車中プログレス用: そのレグで実際に乗る列車の停車駅リスト
+// （乗車駅→降車駅、進行順。通過駅は含まない）。時刻は遅延込み。
+function legStops(run, cand, delayMin) {
+  const stops = [];
+  const step = cand.ia < cand.ib ? 1 : -1;
+  for (let ix = cand.ia; ; ix += step) {
+    const t = run.times.get(ix);
+    if (t != null) stops.push({ name: cand.svc.stations[ix], min: t, adj: t + delayMin });
+    if (ix === cand.ib) break;
+  }
+  return stops;
+}
 // 乗車中の旅程を組み立てる。乗車済みレグは固定した列車でたどり、
 // 未乗車レグは「遅延込み到着＋最低乗換時間」を満たす最初の電車を毎回選び直す
 // （遅延が変われば接続も自動で組み直される）。
-// 妥当でなくなった場合（運行日が変わった・固定列車が見つからない・到着を過ぎた）は
-// 乗車状態を破棄して null を返す。未乗車レグの接続が無い場合は broken で返す。
+// 乗車状態を破棄するのは「運行日が変わった」「目的地の到着（遅延込み）を過ぎた」
+// 場合だけ。固定した列車がデータ側で見つからない場合は、そのレグを未乗車として
+// 再解決（ready 以降の最初の列車）にフォールバックし、状態は消さない。
+// 未乗車レグの接続が無い場合は broken で返す。
 function buildBoardedJourney(eroute) {
   if (!boarded) return null;
   if (boarded.dateStr !== serviceDateStr()) { clearBoarded(); return null; }
   const points = [eroute.origin, ...boarded.transfers, eroute.dest];
-  if (points.some(p => !p)) { clearBoarded(); return null; }
+  if (points.some(p => !p)) return null;
   const legs = resolveLegs(points, boarded.kind);
-  if (!legs) { clearBoarded(); return null; }
+  if (!legs) return null;
   const nowMin = serviceNow().minutes;
   const infos = [];
   let prevArrAdj = null;
-  for (let i = 0; i < legs.length; i++) {
-    const leg = legs[i];
-    let run = null, candUsed = null;
+  // レグ i の列車を1本選ぶ。乗車済みレグは固定列車を優先し、見つからなければ
+  // ready 以降の最初の列車で再解決する。1本も選べなければ null。
+  function pickRun(i, leg) {
     if (i <= boarded.legIdx) {
       const fx = boarded.fixed[i];
-      if (!fx) { clearBoarded(); return null; }
-      for (const cand of leg.cands) {
-        const found = cand.sorted.find(r => cand.svc.id === fx.svcId && r.times.get(cand.ia) === fx.dep);
-        if (found) { run = found; candUsed = cand; break; }
+      if (fx) {
+        for (const cand of leg.cands) {
+          const found = cand.sorted.find(r => cand.svc.id === fx.svcId && r.times.get(cand.ia) === fx.dep);
+          if (found && found.times.get(cand.ib) != null) return { run: found, cand };
+        }
       }
-      if (!run) { clearBoarded(); return null; }
-    } else {
-      let ready = prevArrAdj + minTransfer(points[i]);
-      // 表示中の接続だけは「今からでも乗れる電車」に寄せる（押し忘れ対策）。
-      if (i === boarded.legIdx + 1) ready = Math.max(ready, nowMin);
+      const ready = i === 0
+        ? (fx && fx.dep != null ? fx.dep : nowMin)
+        : prevArrAdj + minTransfer(points[i]);
       for (const cand of leg.cands) {
         for (const r of cand.sorted) {
-          if (r.times.get(cand.ia) >= ready) { run = r; candUsed = cand; break; }
+          if (r.times.get(cand.ia) >= ready && r.times.get(cand.ib) != null) return { run: r, cand };
         }
-        if (run) break;
       }
-      if (!run) return { broken: true, points, infos, legIdx: boarded.legIdx, kind: boarded.kind, finalArrAdj: null };
+      return null;
     }
+    let ready = prevArrAdj + minTransfer(points[i]);
+    // 表示中の接続だけは「今からでも乗れる電車」に寄せる（押し忘れ対策）。
+    if (i === boarded.legIdx + 1) ready = Math.max(ready, nowMin);
+    for (const cand of leg.cands) {
+      for (const r of cand.sorted) {
+        if (r.times.get(cand.ia) >= ready && r.times.get(cand.ib) != null) return { run: r, cand };
+      }
+    }
+    return null;
+  }
+  for (let i = 0; i < legs.length; i++) {
+    const picked = pickRun(i, legs[i]);
+    if (!picked) {
+      // 1レグ目から組めない場合は状態を残したまま通常表示に落とす。
+      if (!infos.length) return null;
+      return { broken: true, points, infos, legIdx: Math.min(boarded.legIdx, infos.length - 1), kind: boarded.kind, finalArrAdj: null };
+    }
+    const run = picked.run, candUsed = picked.cand;
     const dep = run.times.get(candUsed.ia);
     const arr = run.times.get(candUsed.ib);
-    if (dep == null || arr == null) { clearBoarded(); return null; }
     const d = delayOf(candUsed.svc.id);
     infos.push({ svcId: candUsed.svc.id, type: run.type, dest: run.dest,
                  board: points[i], dep, alight: points[i + 1], arr,
-                 arrAdj: arr + d.min, delayMin: d.min, suspended: d.suspended });
+                 arrAdj: arr + d.min, delayMin: d.min, suspended: d.suspended,
+                 stops: legStops(run, candUsed, d.min) });
     prevArrAdj = arr + d.min;
   }
   const finalArrAdj = infos[infos.length - 1].arrAdj;
@@ -601,24 +635,46 @@ function renderBoardedHero(hero, eroute, j, nowMin) {
     attachBoardedButtons(j);
     return;
   }
-  if (j.legIdx >= j.infos.length - 1) {
-    // 最終レグ：目的地への到着表示。
-    heroDepMin = null;
-    html = '<div class="hero-label"><span>乗車中 — ' + escapeHtml(eroute.dest) + ' へ</span>' +
+  if (nowMin < cur.arrAdj) {
+    // 乗車中プログレス: いま乗っている列車の「次の停車駅」を表示する。
+    // 停車駅の時刻を過ぎるたびに再描画で次駅へ進む（秒ティックが境界で render を呼ぶ）。
+    const stops = cur.stops && cur.stops.length ? cur.stops : [{ name: cur.alight, adj: cur.arrAdj }];
+    const nowSec = serviceNowSec();
+    let nIdx = -1;
+    for (let k = 1; k < stops.length; k++) {
+      if (stops[k].adj * 60 > nowSec) { nIdx = k; break; }
+    }
+    if (nIdx < 0) nIdx = stops.length - 1;
+    const nStop = stops[nIdx];
+    // 次の停車駅から降車駅までの停車回数（降車駅を含む）。
+    const remainStops = stops.length - nIdx;
+    const remainSec = nStop.adj * 60 - nowSec;
+    heroDepMin = nStop.adj;
+    heroCdSuffix = '到着';
+    html = '<div class="hero-label"><span>乗車中 — 次の停車駅</span>' +
       '<span class="hero-day">' + dayLabel + '</span></div>' +
-      '<div class="hero-main"><div class="hero-time">' + fmt(j.finalArrAdj) + '</div>' +
-      '<div class="hero-count"><div class="num">' + Math.max(j.finalArrAdj - nowMin, 0) + '</div>' +
-      '<div class="unit">分後 到着予定</div></div></div>' +
+      '<div class="hero-main"><div class="hero-time">' + fmt(nStop.adj) + '</div>' +
+      '<div class="hero-count"><div class="num cd-num">' + Math.max(Math.floor(remainSec / 60), 0) + '</div>' +
+      '<div class="unit cd-unit">分' + String(Math.max(remainSec, 0) % 60).padStart(2, '0') + '秒後 到着</div></div></div>' +
+      '<div class="hero-station">' + escapeHtml(nStop.name) + '</div>' +
       '<div class="hero-train">' + lineDot(cur.svcId) + escapeHtml(cur.type) + ' ' + escapeHtml(cur.dest) + '行き' +
-      '<span class="dest"> — ' + escapeHtml(cur.board) + ' ' + fmt(cur.dep) + '発</span></div>' +
+      '<span class="dest cd-dest"> — ' + fmtRemainSec(remainSec) + '</span></div>' +
+      '<div class="hero-result"><span class="pat">乗車中</span>' +
+      '<span class="arr"><b>' + fmt(j.finalArrAdj) + '</b> ' + escapeHtml(eroute.dest) + '着' +
+      '<span class="sub">あと' + remainStops + '駅で' + escapeHtml(cur.alight) + '下車 ・ ' +
+      escapeHtml(cur.board) + ' ' + fmt(cur.dep) + '発の電車に乗車中' +
+      (cur.delayMin ? ' ・ 遅延約' + cur.delayMin + '分を含む概算' : '') + '</span></span></div>' +
       boardedLegsHtml(j) + boardedActionsHtml(false);
     hero.innerHTML = html;
     attachBoardedButtons(j);
     return;
   }
+  // 降車駅への到着時刻を過ぎた: 次のレグの接続表示に切り替える
+  // （「乗った」の押し忘れでも、接続側の表示に自然に進む）。
   const nxt = j.infos[j.legIdx + 1];
   const remainSec = nxt.dep * 60 - serviceNowSec();
   heroDepMin = nxt.dep;
+  heroCdSuffix = '発車';
   html = '<div class="hero-label"><span>NEXT TRAIN — ' + escapeHtml(nxt.board) + ' 発</span>' +
     '<span class="hero-day">' + dayLabel + '</span></div>' +
     '<div class="hero-main"><div class="hero-time">' + fmt(nxt.dep) + '</div>' +
